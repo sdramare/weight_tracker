@@ -1,0 +1,87 @@
+name: Windows release
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'New version tag, e.g. v0.1.0'
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+concurrency:
+  group: windows-release
+  cancel-in-progress: false
+
+env:
+  CARGO_TARGET_DIR: target
+  CARGO_TERM_COLOR: always
+  RELEASE_TAG: ${{ inputs.tag }}
+
+jobs:
+  release:
+    if: github.ref_type == 'branch' && github.ref_name == github.event.repository.default_branch
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Prepare release notes
+        shell: pwsh
+        run: |
+          $versionPattern = '^v[0-9]+\.[0-9]+\.[0-9]+$'
+          if ($env:RELEASE_TAG -cnotmatch $versionPattern) {
+              throw 'Enter a version tag in the form v1.2.3.'
+          }
+
+          $tags = @(git tag --list 'v*' --merged HEAD --sort=-version:refname)
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $existingTag = @(git tag --list $env:RELEASE_TAG)
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if ($existingTag.Count) { throw "Tag $env:RELEASE_TAG already exists." }
+
+          $previous = $tags | Where-Object { $_ -cmatch $versionPattern } | Select-Object -First 1
+          $range = if ($previous) { "$previous..HEAD" } else { 'HEAD' }
+          $commits = @(git -c i18n.logOutputEncoding=UTF-8 log --format='%H %s' $range --)
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+          $repoUrl = "$env:GITHUB_SERVER_URL/$env:GITHUB_REPOSITORY"
+          $notes = @(
+              'Download the Windows x64 ZIP, then run `blt_unlock_gui.exe` for the desktop app or `blt_unlock.exe` for the CLI.'
+              ''
+              '## Commits'
+              ''
+              if ($previous) { "Changes since [$previous]($repoUrl/releases/tag/$previous)."; '' }
+              if (!$commits.Count) { 'No new commits since the previous tag.' }
+              foreach ($commit in $commits) {
+                  $sha, $subject = $commit -split ' ', 2
+                  $subject = [Net.WebUtility]::HtmlEncode($subject) -replace '([\\`*_\[\]~])', '\$1'
+                  "- [$($sha.Substring(0, 7))]($repoUrl/commit/$sha) $subject"
+              }
+              ''
+              '<a href="https://slint.dev/"><img alt="Made with Slint" src="https://raw.githubusercontent.com/slint-ui/slint/v1.19.1/logo/MadeWithSlint-logo-whitebg.png" height="56"></a>'
+          )
+          New-Item -ItemType Directory -Force target | Out-Null
+          $notes | Set-Content -LiteralPath target/release-notes.md -Encoding utf8
+
+      - name: Build Windows x64 executables
+        shell: cmd
+        run: call build.cmd --release
+
+      - name: Package Windows release
+        shell: pwsh
+        run: ./.github/scripts/package-windows-release.ps1 -Tag $env:RELEASE_TAG
+
+      - name: Publish GitHub release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create $env:RELEASE_TAG "target/weight-tracker-$($env:RELEASE_TAG)-windows-x64.zip" `
+            --repo $env:GITHUB_REPOSITORY --target $env:GITHUB_SHA `
+            --title $env:RELEASE_TAG --notes-file target/release-notes.md
+          exit $LASTEXITCODE

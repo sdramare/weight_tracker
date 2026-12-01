@@ -129,6 +129,10 @@ Run `cargo test --locked --workspace` on Linux to exercise the CLI commands, des
 
 GitHub Actions runs the full workspace on Linux and Windows. Running the desktop app and connecting to a physical scale require Windows.
 
+## Windows releases
+
+In GitHub Actions, open **Windows release**, select **Run workflow** on `master`, and enter a new version tag such as `v0.1.0`. The workflow builds an optimized Windows x64 ZIP with the desktop app, CLI, and license notices, then publishes it to GitHub Releases. The release notes list commits since the previous version tag, or all commits for the first release.
+
 ## Workspace
 
 | Package | Role |
