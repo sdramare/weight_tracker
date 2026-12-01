@@ -168,12 +168,22 @@ impl Chart {
                 major: true,
             })
             .collect();
-        let weights = kilogram_grid(weights.grid_input(height.max(1.0)))
+        let weight_marks = kilogram_grid(weights.grid_input(height.max(1.0)));
+        let points_per_kg = height / weights.span();
+        let is_labeled = |step: f64| step * points_per_kg > 20.0;
+        // A stronger grid line can have a larger step than the adjacent labels.
+        // Format every label at the precision of the finest labeled step.
+        let precision = weight_marks
+            .iter()
+            .map(|tick| tick.step_size)
+            .filter(|&step| is_labeled(step))
+            .min_by(f64::total_cmp)
+            .map_or(0, |step| (-step.log10()).ceil().max(0.0) as usize);
+        let weights = weight_marks
             .into_iter()
             .map(|tick| {
-                let major = tick.step_size / weights.span() * height > 20.0;
+                let major = is_labeled(tick.step_size);
                 let title = if major {
-                    let precision = (-tick.step_size.log10()).ceil().max(0.0) as usize;
                     format!("{:.*}", precision, tick.value)
                 } else {
                     String::new()
@@ -280,6 +290,22 @@ mod tests {
             assert!(plot.forecast.is_none());
             assert!(plot.needs_forecast);
         }
+    }
+
+    #[test]
+    fn narrow_weight_range_has_distinct_decimal_tick_labels() {
+        let chart = Chart::new(vec![entry(2026, 26, 8450)]);
+        let view = chart.plot(440.0, 350.0);
+        let labels: Vec<_> = view
+            .weights
+            .iter()
+            .filter(|tick| tick.major)
+            .map(|tick| tick.title.as_str())
+            .collect();
+        assert!(labels.windows(2).all(|pair| pair[0] != pair[1]));
+        assert!(labels.contains(&"84.49"));
+        assert!(labels.contains(&"84.50"));
+        assert!(labels.contains(&"84.51"));
     }
 
     #[test]

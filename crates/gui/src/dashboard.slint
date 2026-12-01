@@ -318,21 +318,34 @@ export component Dashboard inherits Window {
             text: "The 30-day forecast appears after three recorded weights.";
             color: #455d54;
         }
-        Text {
+        // Measure the actual tick text so decimal weights can widen the gutter.
+        // The labels drawn below stay aligned with the grid instead of this layout.
+        weight-label-measure := VerticalLayout {
+            visible: false;
+            x: weight-unit.x + weight-unit.width + 4px;
+            for tick in root.weights: Text {
+                text: tick.title;
+            }
+        }
+
+        weight-unit := Text {
             visible: !root.history-empty;
-            x: 11px;
+            x: 6px;
+            width: 16px;
+            height: 16px;
             y: plot.y + (plot.height - self.height) / 2;
             text: "kg";
             transform-rotation: -90deg;
-            font-size: 13px;
+            horizontal-alignment: center;
+            vertical-alignment: center;
             color: #132b26;
         }
 
         for tick in root.weights: Text {
             visible: !root.history-empty && tick.major;
-            x: 5px;
+            x: weight-label-measure.x;
             y: plot.y + tick.fraction * plot.height - self.height / 2;
-            width: plot.x - 9px;
+            width: weight-label-measure.preferred-width;
             text: tick.title;
             horizontal-alignment: right;
             color: #132b26;
@@ -341,15 +354,15 @@ export component Dashboard inherits Window {
         for tick in root.dates: Text {
             visible: !root.history-empty;
             x: plot.x + tick.fraction * plot.width - self.width / 2;
-            y: plot.y + plot.height + 2px;
+            y: plot.y + plot.height + 8px;
             text: tick.title;
             color: #132b26;
         }
 
         plot := Rectangle {
-            x: 29px;
-            y: chart-controls.y + chart-controls.height + 3px;
-            width: parent.width - 44px;
+            x: weight-label-measure.x + weight-label-measure.preferred-width + 6px;
+            y: chart-controls.y + chart-controls.height + 9px;
+            width: max(1px, parent.width - self.x - 15px);
             height: max(1px, parent.height - self.y - (root.needs-forecast ? 49px : 29px));
             visible: !root.history-empty;
             clip: true;
