@@ -4,6 +4,10 @@ A Rust workspace for the Xiaomi Smart Scale S200 on Windows. The desktop app reg
 
 The desktop app uses Slint with CPU Skia. [Slint Winit renderers](https://docs.slint.dev/latest/docs/slint/guide/backends-and-renderers/backend_winit/)
 
+![Weight monitor with recorded weigh-ins and a 30-day forecast](docs/weight-monitor.png)
+
+*Shown with sample weigh-ins.*
+
 ## Requirements
 
 - A Windows 10 or 11 PC with Bluetooth Low Energy support
