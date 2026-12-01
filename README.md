@@ -2,8 +2,6 @@
 
 A Rust workspace for the Xiaomi Smart Scale S200 on Windows. The desktop app registers nearby S200 ms113 scales and shows live and settled weight. The CLI also supports GATT inspection and scale setup.
 
-The desktop app uses Slint with CPU Skia. [Slint Winit renderers](https://docs.slint.dev/latest/docs/slint/guide/backends-and-renderers/backend_winit/)
-
 ![Weight monitor with recorded weigh-ins and a 30-day forecast](docs/weight-monitor.png)
 
 *Shown with sample weigh-ins.*
@@ -13,7 +11,6 @@ The desktop app uses Slint with CPU Skia. [Slint Winit renderers](https://docs.s
 - A Windows 10 or 11 PC with Bluetooth Low Energy support
 - A Xiaomi Smart Scale S200
 - Rust 1.95 or later and Cargo, with the Clippy component for checked builds
-- On Windows, an x64 MSVC 14.44 or later toolset and the Windows SDK for the prebuilt Skia library. [Microsoft C++ build tools](https://learn.microsoft.com/en-us/cpp/overview/acquire-msvc)
 
 ## Run
 
@@ -138,13 +135,19 @@ GitHub Actions runs the full workspace on Linux and Windows. Running the desktop
 | --- | --- |
 | [`xiaomi-s200`](crates/scale) | Shared scale protocol and cloud logic with Windows BLE discovery and GATT access |
 | [`blt_unlock`](crates/cli) | Terminal connection tool |
-| [`blt_unlock_gui`](crates/gui) | Slint desktop app with CPU Skia |
+| [`blt_unlock_gui`](crates/gui) | Windows desktop app |
 
 Open the [connection guide](docs/scale-connection.html) in a browser for SVG diagrams and step-by-step details on discovery, registration, weight decoding, history, and diagnostics.
 
 ## License
 
 This project's original code and documentation are available under the [MIT License](LICENSE).
+
+## Slint
+
+The desktop app uses Slint with CPU Skia. [Slint Winit renderers](https://docs.slint.dev/latest/docs/slint/guide/backends-and-renderers/backend_winit/)
+
+Building the desktop app requires an x64 MSVC 14.44 or later toolset and the Windows SDK for the prebuilt Skia library. [Microsoft C++ build tools](https://learn.microsoft.com/en-us/cpp/overview/acquire-msvc)
 
 The Windows desktop app uses Slint under the version 2.0 royalty-free desktop license. Slint, Skia, the embedded Ubuntu Light font, and other dependencies carry their own terms. [Slint license](https://github.com/slint-ui/slint/blob/v1.19.1/LICENSES/LicenseRef-Slint-Royalty-free-2.0.md) · [Skia license](https://skia.googlesource.com/skia/+/refs/heads/main/LICENSE) · [Ubuntu Font Licence](https://ubuntu.com/legal/font-licence)
 
