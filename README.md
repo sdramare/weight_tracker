@@ -4,8 +4,6 @@ A Rust workspace for the Xiaomi Smart Scale S200 on Windows. The desktop app reg
 
 The desktop app uses Slint with CPU Skia. [Slint Winit renderers](https://docs.slint.dev/latest/docs/slint/guide/backends-and-renderers/backend_winit/)
 
-[![Made with Slint](https://raw.githubusercontent.com/slint-ui/slint/v1.19.1/logo/MadeWithSlint-logo-whitebg.png)](https://slint.dev/)
-
 ## Requirements
 
 - A Windows 10 or 11 PC with Bluetooth Low Energy support
@@ -144,6 +142,8 @@ Open the [connection guide](docs/scale-connection.html) in a browser for SVG dia
 
 This project's original code and documentation are available under the [MIT License](LICENSE).
 
-The Windows desktop app uses Slint under the version 2.0 royalty-free desktop license. The badge above provides the public attribution required by that license. Slint, Skia, the embedded Ubuntu Light font, and other dependencies carry their own terms. [Slint license](https://github.com/slint-ui/slint/blob/v1.19.1/LICENSES/LicenseRef-Slint-Royalty-free-2.0.md) · [Skia license](https://skia.googlesource.com/skia/+/refs/heads/main/LICENSE) · [Ubuntu Font Licence](https://ubuntu.com/legal/font-licence)
+The Windows desktop app uses Slint under the version 2.0 royalty-free desktop license. Slint, Skia, the embedded Ubuntu Light font, and other dependencies carry their own terms. [Slint license](https://github.com/slint-ui/slint/blob/v1.19.1/LICENSES/LicenseRef-Slint-Royalty-free-2.0.md) · [Skia license](https://skia.googlesource.com/skia/+/refs/heads/main/LICENSE) · [Ubuntu Font Licence](https://ubuntu.com/legal/font-licence)
 
 When publishing a Windows build, include the applicable dependency license notices and keep the Slint badge visible on the download page.
+
+<a href="https://slint.dev/"><img alt="Made with Slint" src="https://raw.githubusercontent.com/slint-ui/slint/v1.19.1/logo/MadeWithSlint-logo-light.svg" height="56"></a>
