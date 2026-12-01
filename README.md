@@ -2,11 +2,14 @@
 
 A Rust workspace for the Xiaomi Smart Scale S200 on Windows. The desktop app registers nearby S200 ms113 scales and shows live and settled weight. The CLI also supports GATT inspection and scale setup.
 
+The desktop app uses Slint with CPU Skia. [Slint Winit renderers](https://docs.slint.dev/latest/docs/slint/guide/backends-and-renderers/backend_winit/)
+
 ## Requirements
 
 - A Windows 10 or 11 PC with Bluetooth Low Energy support
 - A Xiaomi Smart Scale S200
 - Rust 1.95 or later and Cargo, with the Clippy component for checked builds
+- On Windows, an x64 MSVC 14.44 or later toolset and the Windows SDK for the prebuilt Skia library. [Microsoft C++ build tools](https://learn.microsoft.com/en-us/cpp/overview/acquire-msvc)
 
 ## Run
 
@@ -51,6 +54,7 @@ cargo run -p blt_unlock_gui
 The desktop app stores the first settled weight and saves another only when more than 24 hours have elapsed since the last saved record. The live display updates on every weigh-in. Weight history stays in `data/weights.sqlite3` in the project folder.
 
 Select **By day**, **By week**, or **By month** to group readings by your local calendar. Weekly and monthly points show average weight for that period. After three saved readings, the chart adds a dashed 30-day forecast based on the trend in up to the last 30 readings.
+Drag to pan, scroll to zoom, and double-click the plot to reset its view. Click a legend entry to hide or show its series.
 
 
 ## Register an S200 ms113
@@ -120,7 +124,7 @@ cargo test --locked --workspace
 
 The build script runs Clippy across all workspace targets before compiling the CLI and desktop app.
 
-Run `cargo test --locked --workspace` on Linux to exercise the CLI commands, headless egui views, SQLite history, Bluetooth packet handling, and Xiaomi request and response logic with fixtures. Linux builds need a C compiler, OpenSSL development headers, and `pkg-config`.
+Run `cargo test --locked --workspace` on Linux to exercise the CLI commands, desktop state and chart logic, SQLite history, Bluetooth packet handling, and Xiaomi request and response logic with fixtures. Linux builds need a C compiler, OpenSSL development headers, and `pkg-config`.
 
 GitHub Actions runs the full workspace on Linux and Windows. Running the desktop app and connecting to a physical scale require Windows.
 
@@ -130,6 +134,6 @@ GitHub Actions runs the full workspace on Linux and Windows. Running the desktop
 | --- | --- |
 | [`xiaomi-s200`](crates/scale) | Shared scale protocol and cloud logic with Windows BLE discovery and GATT access |
 | [`blt_unlock`](crates/cli) | Terminal connection tool |
-| [`blt_unlock_gui`](crates/gui) | egui desktop discovery app |
+| [`blt_unlock_gui`](crates/gui) | Slint desktop app with CPU Skia |
 
 Open the [connection guide](docs/scale-connection.html) in a browser for SVG diagrams and step-by-step details on discovery, registration, weight decoding, history, and diagnostics.

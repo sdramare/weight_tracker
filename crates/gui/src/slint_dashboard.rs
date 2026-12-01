@@ -1,300 +1,311 @@
-#![cfg_attr(windows, windows_subsystem = "windows")]
+use std::cell::RefCell;
+use std::error::Error;
+use std::rc::Rc;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
-#[cfg(windows)]
-mod chart_grid;
-#[cfg(windows)]
-mod dashboard_fixture;
-#[cfg(windows)]
-mod weight_series;
+use slint::fontique_012::{fontique, shared_collection};
+use slint::winit_030::{EventResult, WinitWindowAccessor, winit::event::WindowEvent};
+use slint::{ComponentHandle, ModelRc, VecModel};
 
-#[cfg(windows)]
-mod dashboard {
-    use std::cell::RefCell;
-    use std::rc::Rc;
-    use std::sync::Arc;
+use crate::desktop::{MonitorWake, ScaleApp};
+use crate::scale_setup::SetupDialog;
+use crate::tray;
+use crate::weight_plot::{self, Chart, Tick};
+use crate::weight_series::GroupBy;
 
-    use egui_plot::{GridInput, log_grid_spacer};
-    use slint::fontique_012::{fontique, shared_collection};
-    use slint::winit_030::{EventResult, WinitWindowAccessor, winit::event::WindowEvent};
-    use slint::{ComponentHandle, ModelRc, VecModel};
+slint::slint! {
+    #[edition = "1.19"]
+    import { ChartAction, ChartLabel, ChartPoint, Dashboard, ScaleItem } from "dashboard.slint";
+    export { ChartAction, ChartLabel, ChartPoint, Dashboard, ScaleItem }
+}
 
-    use crate::chart_grid::{calendar_grid, date_axis_label};
-    use crate::dashboard_fixture::{self, FirstFrame};
-    use crate::weight_series::{GroupBy, WeightEntry, date_label, grouped_points, projected_line};
+pub(super) fn run() -> Result<(), Box<dyn Error>> {
+    slint::BackendSelector::new()
+        .backend_name("winit-skia-software".into())
+        .select()?;
+    shared_collection().register_fonts(
+        fontique::Blob::new(Arc::new(epaint_default_fonts::UBUNTU_LIGHT)),
+        None,
+    );
 
-    slint::slint! {
-        #[edition = "1.19"]
-        import { ChartAction, ChartLabel, ChartPoint, Dashboard } from "benchmark_dashboard.slint";
-        export { ChartAction, ChartLabel, ChartPoint, Dashboard }
+    let dashboard = Dashboard::new()?;
+    let app = Rc::new(RefCell::new(ScaleApp::start(DashboardWake {
+        dashboard: dashboard.as_weak(),
+        pending: Arc::default(),
+    })));
+    let chart = Rc::new(RefCell::new(Chart::new(Vec::new())));
+    bind_monitor(&dashboard, &app, &chart);
+    bind_setup(&dashboard, &app);
+    bind_chart(&dashboard, &chart);
+    bind_tray(&dashboard);
+    dashboard.invoke_refresh();
+    dashboard.run()?;
+    Ok(())
+}
+
+struct DashboardWake {
+    dashboard: slint::Weak<Dashboard>,
+    pending: Arc<AtomicBool>,
+}
+
+impl MonitorWake for DashboardWake {
+    fn wake(&self) {
+        if self.pending.swap(true, Ordering::AcqRel) {
+            return;
+        }
+        let pending = Arc::clone(&self.pending);
+        if self
+            .dashboard
+            .upgrade_in_event_loop(move |dashboard| {
+                pending.store(false, Ordering::Release);
+                dashboard.invoke_refresh();
+            })
+            .is_err()
+        {
+            self.pending.store(false, Ordering::Release);
+        }
     }
+}
 
-    pub fn run() -> Result<(), Box<dyn std::error::Error>> {
-        slint::BackendSelector::new()
-            .backend_name("winit-skia-software".into())
-            .select()?;
-        shared_collection().register_fonts(
-            fontique::Blob::new(Arc::new(epaint_default_fonts::UBUNTU_LIGHT)),
-            None,
-        );
-        let dashboard = Dashboard::new()?;
-        let chart = Rc::new(RefCell::new(Chart::new(dashboard_fixture::history())));
-        chart.borrow().render(&dashboard);
+fn bind_monitor(dashboard: &Dashboard, app: &Rc<RefCell<ScaleApp>>, chart: &Rc<RefCell<Chart>>) {
+    let weak = dashboard.as_weak();
+    let app = Rc::clone(app);
+    let chart = Rc::clone(chart);
+    dashboard.on_refresh(move || {
+        let Some(dashboard) = weak.upgrade() else {
+            return;
+        };
+        let mut app = app.borrow_mut();
+        if app.receive_events() {
+            chart.borrow_mut().replace_history(&app.history);
+            render_chart(&dashboard, &chart);
+        }
 
-        let weak = dashboard.as_weak();
-        let grouped_chart = Rc::clone(&chart);
-        dashboard.on_group_selected(move |index| {
-            if let Some(dashboard) = weak.upgrade()
-                && dashboard.get_grouping() != index
+        let (status, failed) = app.status();
+        dashboard.set_monitor_status(status.into());
+        dashboard.set_monitor_failed(failed);
+        dashboard.set_weight_hints(model(
+            app.weight_hints
+                .iter()
+                .map(|hint| hint.as_str().into())
+                .collect(),
+        ));
+        dashboard.set_history_error(app.history_error.as_deref().unwrap_or_default().into());
+        dashboard.set_scales(model(
+            app.scales()
+                .map(|row| ScaleItem {
+                    name: row.scale.name().to_string().into(),
+                    address: row.scale.address().to_string().into(),
+                    weight: row.weight_label().unwrap_or_default().into(),
+                    signal: row.scale.signal_strength().to_string().into(),
+                    connection: row.connection_label().into(),
+                })
+                .collect(),
+        ));
+
+        present_setup(&dashboard, app.setup_dialog.as_ref());
+    });
+}
+
+fn bind_setup(dashboard: &Dashboard, app: &Rc<RefCell<ScaleApp>>) {
+    let weak = dashboard.as_weak();
+    let setup_app = Rc::clone(app);
+    dashboard.on_begin_setup(move || {
+        let Some(dashboard) = weak.upgrade() else {
+            return;
+        };
+        let mut app = setup_app.borrow_mut();
+        app.start_setup();
+        dashboard.set_setup_action_message("".into());
+        present_setup(&dashboard, app.setup_dialog.as_ref());
+    });
+
+    let weak = dashboard.as_weak();
+    let setup_app = Rc::clone(app);
+    dashboard.on_cancel_setup(move || {
+        let Some(dashboard) = weak.upgrade() else {
+            return;
+        };
+        let app = setup_app.borrow();
+        if let Some(dialog) = &app.setup_dialog {
+            dialog.cancel();
+        }
+        present_setup(&dashboard, app.setup_dialog.as_ref());
+    });
+
+    let weak = dashboard.as_weak();
+    let setup_app = Rc::clone(app);
+    dashboard.on_close_setup(move || {
+        let Some(dashboard) = weak.upgrade() else {
+            return;
+        };
+        let mut app = setup_app.borrow_mut();
+        if matches!(app.setup_dialog, Some(SetupDialog::Finished(_))) {
+            app.setup_dialog = None;
+            present_setup(&dashboard, None);
+        }
+    });
+
+    let weak = dashboard.as_weak();
+    let setup_app = Rc::clone(app);
+    dashboard.on_use_sign_in_link(move |copy| {
+        let Some(dashboard) = weak.upgrade() else { return };
+        let app = setup_app.borrow();
+        let Some(link) = app.setup_dialog.as_ref().and_then(|dialog| dialog.view().link) else {
+            return;
+        };
+        let message = if copy {
+            match arboard::Clipboard::new().and_then(|mut clipboard| clipboard.set_text(link)) {
+                Ok(()) => "Sign-in link copied.".into(),
+                Err(error) => format!("Could not copy the sign-in link. {error}"),
+            }
+        } else {
+            match webbrowser::open(link) {
+                Ok(()) => String::new(),
+                Err(error) => format!("Could not open your browser. Copy the sign-in link to open it manually. {error}"),
+            }
+        };
+        dashboard.set_setup_action_message(message.into());
+    });
+}
+
+fn present_setup(dashboard: &Dashboard, dialog: Option<&SetupDialog>) {
+    if let Some(dialog) = dialog {
+        let view = dialog.view();
+        dashboard.set_setup_message(view.message.into());
+        dashboard.set_setup_detail(view.detail.into());
+        dashboard.set_setup_failed(view.failed);
+        dashboard.set_setup_finished(view.finished);
+        dashboard.set_setup_can_cancel(view.can_cancel);
+        dashboard.set_setup_has_link(view.link.is_some());
+        if view.link.is_none() {
+            dashboard.set_setup_action_message("".into());
+        }
+    }
+    dashboard.set_setup_open(dialog.is_some());
+}
+
+fn bind_tray(dashboard: &Dashboard) {
+    let weak = dashboard.as_weak();
+    let mut tray = None;
+    dashboard
+        .window()
+        .on_winit_window_event(move |window, event| {
+            if tray.is_none()
+                && matches!(event, WindowEvent::RedrawRequested)
+                && let Some(result) = window.with_winit_window(tray::create)
             {
-                let grouping = match index {
-                    1 => GroupBy::Week,
-                    2 => GroupBy::Month,
-                    _ => GroupBy::Day,
-                };
-                dashboard.set_grouping(index);
-                let mut chart = grouped_chart.borrow_mut();
-                chart.group(grouping);
-                chart.render(&dashboard);
-            }
-        });
-
-        let weak = dashboard.as_weak();
-        let navigated_chart = Rc::clone(&chart);
-        dashboard.on_navigate(move |action, x, y, scroll| {
-            if let Some(dashboard) = weak.upgrade() {
-                let mut chart = navigated_chart.borrow_mut();
-                chart.navigate(action, f64::from(x), f64::from(y), f64::from(scroll));
-                chart.render(&dashboard);
-            }
-        });
-        dashboard.on_hover_label(move |x, y, _| {
-            chart
-                .borrow()
-                .hover_label(f64::from(x), f64::from(y))
-                .into()
-        });
-
-        let first_frame = Arc::<FirstFrame>::default();
-        dashboard.window().on_winit_window_event(move |_, event| {
-            if matches!(event, WindowEvent::RedrawRequested) && !first_frame.submitted() {
-                let first_frame = Arc::clone(&first_frame);
-                // CPU Skia exposes no graphics API to the rendering notifier.
-                // The event loop handles this callback after the redraw returns.
-                let _ = slint::invoke_from_event_loop(move || first_frame.report());
+                if let (Err(error), Some(dashboard)) = (&result, weak.upgrade()) {
+                    dashboard.set_tray_error(format!("System tray unavailable. {error}").into());
+                }
+                // This closure keeps the icon and window subclass alive until the window closes.
+                tray = Some(result.map_err(|_| ()));
             }
             EventResult::Propagate
         });
-        dashboard.run()?;
-        Ok(())
-    }
+}
 
-    #[derive(Clone, Copy)]
-    struct Axis {
-        min: f64,
-        max: f64,
-    }
-
-    impl Axis {
-        fn span(self) -> f64 {
-            self.max - self.min
-        }
-
-        fn value_at(self, fraction: f64) -> f64 {
-            self.min + fraction * self.span()
-        }
-
-        fn fraction_at(self, value: f64) -> f64 {
-            (value - self.min) / self.span()
-        }
-
-        fn grid_input(self, points: f64) -> GridInput {
-            GridInput {
-                bounds: (self.min, self.max),
-                base_step_size: self.span() * 8.0 / points,
-            }
-        }
-
-        fn pan(&mut self, fraction: f64) {
-            let shift = fraction * self.span();
-            self.min += shift;
-            self.max += shift;
-        }
-
-        fn zoom(&mut self, fraction: f64, factor: f64) {
-            let anchor = self.value_at(fraction);
-            self.min = anchor + (self.min - anchor) * factor;
-            self.max = anchor + (self.max - anchor) * factor;
-        }
-    }
-
-    struct Chart {
-        entries: Vec<WeightEntry>,
-        grouping: GroupBy,
-        recorded: Vec<[f64; 2]>,
-        forecast: Option<[[f64; 2]; 2]>,
-        initial: [Axis; 2],
-        visible: [Axis; 2],
-    }
-
-    impl Chart {
-        fn new(entries: Vec<WeightEntry>) -> Self {
-            let fallback = [Axis { min: 0.0, max: 1.0 }; 2];
-            let mut chart = Self {
-                entries,
-                grouping: GroupBy::Day,
-                recorded: Vec::new(),
-                forecast: None,
-                initial: fallback,
-                visible: fallback,
+fn bind_chart(dashboard: &Dashboard, chart: &Rc<RefCell<Chart>>) {
+    render_chart(dashboard, chart);
+    let weak = dashboard.as_weak();
+    let grouped_chart = Rc::clone(chart);
+    dashboard.on_group_selected(move |index| {
+        if let Some(dashboard) = weak.upgrade()
+            && dashboard.get_grouping() != index
+        {
+            let grouping = match index {
+                1 => GroupBy::Week,
+                2 => GroupBy::Month,
+                _ => GroupBy::Day,
             };
-            chart.group(GroupBy::Day);
-            chart
+            dashboard.set_grouping(index);
+            grouped_chart.borrow_mut().group(grouping);
+            render_chart(&dashboard, &grouped_chart);
         }
+    });
 
-        fn group(&mut self, grouping: GroupBy) {
-            self.grouping = grouping;
-            self.recorded = grouped_points(&self.entries, grouping);
-            self.forecast = projected_line(&self.entries, &self.recorded);
-            if let Some(&[day, weight]) = self.recorded.first() {
-                let mut bounds = [
-                    Axis { min: day, max: day },
-                    Axis {
-                        min: weight,
-                        max: weight,
-                    },
-                ];
-                for point in self.recorded.iter().chain(self.forecast.iter().flatten()) {
-                    for (axis, &value) in bounds.iter_mut().zip(point) {
-                        axis.min = axis.min.min(value);
-                        axis.max = axis.max.max(value);
-                    }
-                }
-                for axis in &mut bounds {
-                    let padding = axis.span().max(1.0) * 0.05;
-                    axis.min -= padding;
-                    axis.max += padding;
-                }
-                self.initial = bounds;
-            }
-            self.visible = self.initial;
-        }
-
-        fn navigate(&mut self, action: ChartAction, x: f64, y: f64, wheel: f64) {
-            let [days, weights] = &mut self.visible;
-            match action {
-                ChartAction::Resize => {}
-                ChartAction::Reset => self.visible = self.initial,
-                ChartAction::Pan => {
-                    days.pan(-x);
-                    weights.pan(y);
-                }
-                ChartAction::Zoom => {
-                    let requested = (-wheel / 400.0).exp().clamp(0.5, 2.0);
-                    let factor = requested.clamp(1.0 / days.span(), 3650.0 / days.span());
-                    days.zoom(x, factor);
-                    weights.zoom(1.0 - y, factor);
-                }
-            }
-        }
-
-        fn position(&self, [day, weight]: [f64; 2]) -> [f64; 2] {
-            [
-                self.visible[0].fraction_at(day),
-                1.0 - self.visible[1].fraction_at(weight),
-            ]
-        }
-
-        fn render(&self, dashboard: &Dashboard) {
-            let [days, weights] = self.visible;
-            let width = f64::from(dashboard.get_plot_width()).max(1.0);
-            let height = f64::from(dashboard.get_plot_height()).max(1.0);
-            let samples: Vec<_> = self
-                .recorded
-                .iter()
-                .map(|&point| self.position(point))
-                .collect();
-            dashboard.set_recorded_label(self.grouping.series_name().into());
-            dashboard.set_recorded_path(path(&samples).into());
-            dashboard.set_forecast_path(
-                self.forecast
-                    .map(|line| path(&line.map(|point| self.position(point))))
-                    .unwrap_or_default()
-                    .into(),
+    let weak = dashboard.as_weak();
+    let navigated_chart = Rc::clone(chart);
+    dashboard.on_navigate(move |action, x, y, scroll| {
+        if let Some(dashboard) = weak.upgrade() {
+            let action = match action {
+                ChartAction::Resize => weight_plot::ChartAction::Resize,
+                ChartAction::Pan => weight_plot::ChartAction::Pan,
+                ChartAction::Zoom => weight_plot::ChartAction::Zoom,
+                ChartAction::Reset => weight_plot::ChartAction::Reset,
+            };
+            navigated_chart.borrow_mut().navigate(
+                action,
+                f64::from(x),
+                f64::from(y),
+                f64::from(scroll),
             );
-            dashboard.set_samples(model(
-                samples
-                    .iter()
-                    .map(|&[x, y]| ChartPoint {
-                        x: x as f32,
-                        y: y as f32,
-                    })
-                    .collect(),
-            ));
-
-            dashboard.set_dates(model(
-                calendar_grid(days.grid_input(width))
-                    .into_iter()
-                    .map(|tick| ChartLabel {
-                        fraction: days.fraction_at(tick.value) as f32,
-                        title: date_axis_label(tick.value, days.span()).into(),
-                        major: true,
-                    })
-                    .collect(),
-            ));
-            dashboard.set_weights(model(
-                log_grid_spacer(10)(weights.grid_input(height))
-                    .into_iter()
-                    .map(|tick| {
-                        let major = tick.step_size / weights.span() * height > 20.0;
-                        let title = if major {
-                            let precision = (-tick.step_size.log10()).ceil().max(0.0) as usize;
-                            format!("{:.*}", precision, tick.value).into()
-                        } else {
-                            slint::SharedString::default()
-                        };
-                        ChartLabel {
-                            fraction: (1.0 - weights.fraction_at(tick.value)) as f32,
-                            title,
-                            major,
-                        }
-                    })
-                    .collect(),
-            ));
-            dashboard.set_chart_revision(dashboard.get_chart_revision().wrapping_add(1));
+            render_chart(&dashboard, &navigated_chart);
         }
-
-        fn hover_label(&self, x: f64, y: f64) -> String {
-            let [days, weights] = self.visible;
-            format!(
-                "{}\n{:.2} kg",
-                date_label(days.value_at(x), "%d %b %Y"),
-                weights.value_at(1.0 - y),
-            )
-        }
-    }
-
-    fn model<T: Clone + 'static>(items: Vec<T>) -> ModelRc<T> {
-        ModelRc::from(Rc::new(VecModel::from(items)))
-    }
-
-    fn path(samples: &[[f64; 2]]) -> String {
-        use std::fmt::Write as _;
-        let mut commands = String::new();
-        for (index, &[x, y]) in samples.iter().enumerate() {
-            let operation = if index == 0 { 'M' } else { 'L' };
-            let _ = write!(commands, "{operation} {:.2} {:.2} ", x * 1000.0, y * 1000.0);
-        }
-        commands
-    }
+    });
+    let chart = Rc::clone(chart);
+    dashboard.on_hover_label(move |x, y, _| {
+        chart
+            .borrow()
+            .hover_label(f64::from(x), f64::from(y))
+            .into()
+    });
 }
 
-#[cfg(windows)]
-fn main() -> Result<(), Box<dyn std::error::Error>> {
-    dashboard::run()
+fn render_chart(dashboard: &Dashboard, chart: &RefCell<Chart>) {
+    let view = chart.borrow().plot(
+        f64::from(dashboard.get_plot_width()),
+        f64::from(dashboard.get_plot_height()),
+    );
+    dashboard.set_history_empty(view.samples.is_empty());
+    dashboard.set_needs_forecast(view.needs_forecast);
+    dashboard.set_has_forecast(view.forecast.is_some());
+    dashboard.set_recorded_label(view.series_name.into());
+    dashboard.set_recorded_path(path(&view.samples).into());
+    dashboard.set_forecast_path(
+        view.forecast
+            .map(|line| path(&line))
+            .unwrap_or_default()
+            .into(),
+    );
+    dashboard.set_samples(model(
+        view.samples
+            .iter()
+            .map(|&[x, y]| ChartPoint {
+                x: x as f32,
+                y: y as f32,
+            })
+            .collect(),
+    ));
+    dashboard.set_dates(chart_labels(view.dates));
+    dashboard.set_weights(chart_labels(view.weights));
+    dashboard.set_chart_revision(dashboard.get_chart_revision().wrapping_add(1));
 }
 
-#[cfg(not(windows))]
-fn main() -> std::process::ExitCode {
-    eprintln!("The dashboard benchmark requires Windows.");
-    std::process::ExitCode::FAILURE
+fn chart_labels(ticks: Vec<Tick>) -> ModelRc<ChartLabel> {
+    model(
+        ticks
+            .into_iter()
+            .map(|tick| ChartLabel {
+                fraction: tick.fraction as f32,
+                title: tick.title.into(),
+                major: tick.major,
+            })
+            .collect(),
+    )
+}
+
+fn model<T: Clone + 'static>(items: Vec<T>) -> ModelRc<T> {
+    ModelRc::from(Rc::new(VecModel::from(items)))
+}
+
+fn path(samples: &[[f64; 2]]) -> String {
+    use std::fmt::Write as _;
+    let mut commands = String::new();
+    for (index, &[x, y]) in samples.iter().enumerate() {
+        let operation = if index == 0 { 'M' } else { 'L' };
+        let _ = write!(commands, "{operation} {:.2} {:.2} ", x * 1000.0, y * 1000.0);
+    }
+    commands
 }

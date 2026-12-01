@@ -1,3 +1,13 @@
+import { ScrollView } from "std-widgets.slint";
+
+export struct ScaleItem {
+    name: string,
+    address: string,
+    weight: string,
+    signal: string,
+    connection: string,
+}
+
 export struct ChartLabel {
     fraction: float,
     title: string,
@@ -115,6 +125,24 @@ export component Dashboard inherits Window {
     default-font-family: "Ubuntu";
     default-font-size: 13px;
 
+    in property <string> monitor-status: "Listening for the scale. Step on to weigh.";
+    in property <bool> monitor-failed;
+    in property <[ScaleItem]> scales;
+    in property <[string]> weight-hints;
+    in property <string> history-error;
+    in property <string> tray-error;
+    in property <bool> history-empty: true;
+    in property <bool> needs-forecast: true;
+    in property <bool> has-forecast;
+    in property <bool> setup-open;
+    in property <bool> setup-finished;
+    in property <bool> setup-failed;
+    in property <bool> setup-can-cancel;
+    in property <bool> setup-has-link;
+    in property <string> setup-message;
+    in property <string> setup-detail;
+    in property <string> setup-action-message;
+
     in property <int> grouping;
     in property <string> recorded-label;
     in property <string> recorded-path;
@@ -126,6 +154,11 @@ export component Dashboard inherits Window {
     out property <float> plot-width: plot.width / 1px;
     out property <float> plot-height: plot.height / 1px;
 
+    callback refresh();
+    callback begin-setup();
+    callback cancel-setup();
+    callback close-setup();
+    callback use-sign-in-link(bool);
     callback group-selected(int);
     callback navigate(ChartAction, float, float, float);
     pure callback hover-label(float, float, int) -> string;
@@ -146,8 +179,8 @@ export component Dashboard inherits Window {
         width: self.min-width;
         height: 20px;
         text: "Set up scale";
-        enabled: !setup-dialog.is-open;
-        clicked => { setup-dialog.show(); }
+        enabled: !root.setup-open;
+        clicked => { root.begin-setup(); }
     }
 
     Text {
@@ -157,26 +190,97 @@ export component Dashboard inherits Window {
         color: #455d54;
     }
 
-    Text {
+    status := VerticalLayout {
         x: 24px;
         y: 92px;
-        text: "Listening for the scale. Step on to weigh.";
-        color: #132b26;
+        width: root.width - 48px;
+        height: self.preferred-height;
+        spacing: 2px;
+        Text {
+            text: root.monitor-status;
+            color: root.monitor-failed ? #8b0000 : #132b26;
+            wrap: word-wrap;
+        }
+        for hint in root.weight-hints: Text {
+            text: hint;
+            color: #455d54;
+            wrap: word-wrap;
+        }
+        if root.tray-error != "" : Text {
+            text: root.tray-error;
+            color: #455d54;
+            wrap: word-wrap;
+        }
+    }
+
+    discovered := ScrollView {
+        x: 24px;
+        y: status.y + status.height + 12px;
+        width: root.width - 48px;
+        height: min(142px, root.scales.length * 74px);
+        content-width: self.visible-width;
+        content-height: root.scales.length * 74px;
+        horizontal-scrollbar-policy: always-off;
+
+        for scale[index] in root.scales: Rectangle {
+            x: 0px;
+            y: index * 74px;
+            width: parent.width;
+            height: 68px;
+            background: white;
+            border-width: 1px;
+            border-color: #d6e0d9;
+            border-radius: 10px;
+            VerticalLayout {
+                x: 12px;
+                y: 8px;
+                width: parent.width * 0.65;
+                height: parent.height - 16px;
+                spacing: 1px;
+                alignment: start;
+                Text { text: scale.name; color: #132b26; font-weight: 600; }
+                Text { text: scale.address; color: #455d54; font-family: "Consolas"; }
+                if scale.weight != "" : Text {
+                    text: scale.weight;
+                    color: #116650;
+                    font-size: 19px;
+                }
+            }
+            VerticalLayout {
+                x: parent.width * 0.65;
+                y: 8px;
+                width: parent.width * 0.35 - 12px;
+                height: parent.height - 16px;
+                alignment: start;
+                Text { text: scale.signal; color: #132b26; horizontal-alignment: right; }
+                Text { text: scale.connection; color: #455d54; horizontal-alignment: right; }
+            }
+        }
     }
 
     card := Rectangle {
         x: 24px;
-        y: 138px;
+        y: max(138px, discovered.y + discovered.height + 12px);
         width: root.width - 48px;
-        height: root.height - self.y - 48px;
+        height: max(108px, root.height - self.y - 48px);
         background: white;
         border-width: 1px;
         border-color: #d6e0d9;
         border-radius: 10px;
 
-        HorizontalLayout {
+        history-warning := Text {
             x: 15px;
-            y: 14px;
+            y: 10px;
+            width: parent.width - 30px;
+            visible: root.history-error != "";
+            text: "Weight history: " + root.history-error;
+            color: #8b0000;
+            wrap: word-wrap;
+        }
+
+        chart-controls := HorizontalLayout {
+            x: 15px;
+            y: root.history-error == "" ? 14px : history-warning.y + history-warning.height + 4px;
             width: parent.width - 30px;
             height: 21px;
             spacing: 8px;
@@ -202,7 +306,20 @@ export component Dashboard inherits Window {
             }
         }
 
+        if root.history-empty : Text {
+            x: 15px;
+            y: plot.y + 4px;
+            text: "Your first settled reading will appear here.";
+            color: #455d54;
+        }
+        if !root.history-empty && root.needs-forecast : Text {
+            x: 15px;
+            y: parent.height - self.height - 8px;
+            text: "The 30-day forecast appears after three recorded weights.";
+            color: #455d54;
+        }
         Text {
+            visible: !root.history-empty;
             x: 11px;
             y: plot.y + (plot.height - self.height) / 2;
             text: "kg";
@@ -212,7 +329,7 @@ export component Dashboard inherits Window {
         }
 
         for tick in root.weights: Text {
-            visible: tick.major;
+            visible: !root.history-empty && tick.major;
             x: 5px;
             y: plot.y + tick.fraction * plot.height - self.height / 2;
             width: plot.x - 9px;
@@ -222,6 +339,7 @@ export component Dashboard inherits Window {
         }
 
         for tick in root.dates: Text {
+            visible: !root.history-empty;
             x: plot.x + tick.fraction * plot.width - self.width / 2;
             y: plot.y + plot.height + 2px;
             text: tick.title;
@@ -230,9 +348,10 @@ export component Dashboard inherits Window {
 
         plot := Rectangle {
             x: 29px;
-            y: 38px;
+            y: chart-controls.y + chart-controls.height + 3px;
             width: parent.width - 44px;
-            height: parent.height - self.y - 29px;
+            height: max(1px, parent.height - self.y - (root.needs-forecast ? 49px : 29px));
+            visible: !root.history-empty;
             clip: true;
             background: white;
             border-width: 1px;
@@ -266,7 +385,7 @@ export component Dashboard inherits Window {
                 stroke-width: 2.2px;
             }
 
-            if forecast.shown : Path {
+            if forecast.shown && root.has-forecast : Path {
                 width: parent.width;
                 height: parent.height;
                 commands: root.forecast-path;
@@ -342,45 +461,75 @@ export component Dashboard inherits Window {
                 x: parent.width - self.width - 4px;
                 y: 4px;
                 width: 135px;
-                height: 43px;
+                height: root.has-forecast ? 43px : 25px;
+
                 background: #ffffffed;
                 border-width: 1px;
                 border-color: #cccccc;
                 border-radius: 6px;
-                forecast := LegendEntry { x: 4px; y: 3px; width: parent.width - 8px; title: "30-day forecast"; marker: #a65a1f; }
-                recorded := LegendEntry { x: 4px; y: 21px; width: parent.width - 8px; title: root.recorded-label; marker: #116650; }
+                forecast := LegendEntry { visible: root.has-forecast; x: 4px; y: 3px; width: parent.width - 8px; title: "30-day forecast"; marker: #a65a1f; }
+                recorded := LegendEntry { x: 4px; y: root.has-forecast ? 21px : 3px; width: parent.width - 8px; title: root.recorded-label; marker: #116650; }
             }
         }
     }
 
-    if setup-dialog.is-open : Rectangle {
+    if root.setup-open : Rectangle {
         width: root.width;
         height: root.height;
         background: #00000052;
-    }
 
-    setup-dialog := PopupWindow {
-        x: (root.width - self.width) / 2;
-        y: (root.height - self.height) / 2;
-        width: min(400px, root.width - 48px);
-        height: 126px;
-        close-policy: close-on-click-outside;
+        TouchArea {
+            clicked => { if (root.setup-finished) { root.close-setup(); } }
+        }
 
         Rectangle {
+            width: min(420px, parent.width - 48px);
+            height: dialog-content.preferred-height;
             background: #f9f9f9;
             border-width: 1px;
             border-color: #cccccc;
             border-radius: 8px;
-            VerticalLayout {
-                padding: 12px;
-                spacing: 6px;
+
+            TouchArea {}
+            dialog-content := VerticalLayout {
+                padding: 14px;
+                spacing: 8px;
                 alignment: start;
                 Text { text: "Set up scale"; font-size: 18px; color: #132b26; }
-                Text { text: "Couldn’t set up the scale"; font-weight: 600; color: #132b26; }
-                Text { text: "The Bluetooth worker is unavailable."; color: #132b26; }
+                Text {
+                    text: root.setup-message;
+                    color: root.setup-failed ? #8b0000 : #132b26;
+                    wrap: word-wrap;
+                }
+                if root.setup-detail != "" : Text {
+                    text: root.setup-detail;
+                    color: #132b26;
+                    wrap: word-wrap;
+                }
+                if root.setup-action-message != "" && root.setup-has-link : Text {
+                    text: root.setup-action-message;
+                    color: #455d54;
+                    wrap: word-wrap;
+                }
                 HorizontalLayout {
+                    spacing: 6px;
                     alignment: start;
-                    DashboardButton { text: "Close"; clicked => { setup-dialog.close(); } }
+                    if root.setup-has-link : DashboardButton {
+                        text: "Open Xiaomi sign-in";
+                        clicked => { root.use-sign-in-link(false); }
+                    }
+                    if root.setup-has-link : DashboardButton {
+                        text: "Copy sign-in link";
+                        clicked => { root.use-sign-in-link(true); }
+                    }
+                    if root.setup-can-cancel : DashboardButton {
+                        text: "Cancel";
+                        clicked => { root.cancel-setup(); }
+                    }
+                    if root.setup-finished : DashboardButton {
+                        text: "Close";
+                        clicked => { root.close-setup(); }
+                    }
                 }
             }
         }

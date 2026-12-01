@@ -8,9 +8,8 @@ use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use egui::{Color32, RichText};
 use xiaomi_s200::{
-    BluetoothAddress, ConnectedWeightEvent, MODEL_NAME, RegisteredScale, RegistrationEvent,
+    BluetoothAddress, ConnectedWeightEvent, RegisteredScale, RegistrationEvent,
     RegistrationObserver, SavedScaleLogins, Scale, ScaleBindKey, ScaleLoginToken,
     ScaleScanObserver, ScaleSetupInteraction, Weight, WeightReading, WeightSessionObserver,
     XiaomiSignInLink,
@@ -18,9 +17,6 @@ use xiaomi_s200::{
 
 use super::history::{HistoryMonitor, WeightEntry};
 use super::scale_setup::{SetupDialog, SetupRequest, SetupUpdate};
-#[cfg(windows)]
-use super::tray;
-use super::weight_plot;
 #[cfg(windows)]
 use xiaomi_s200::{
     default_registration_directory, register_scale_europe, watch_connected_weights, watch_scales,
@@ -31,43 +27,7 @@ const RECONNECT_QUIET_PERIOD: Duration = Duration::from_secs(5);
 const HISTORY_REFRESH_INTERVAL: Duration = Duration::from_secs(2);
 #[cfg(windows)]
 const SETUP_SCAN_TIME: Duration = Duration::from_secs(30);
-const BACKGROUND: Color32 = Color32::from_rgb(244, 247, 243);
-#[cfg(windows)]
-const INK: Color32 = Color32::from_rgb(19, 43, 38);
-const MUTED: Color32 = Color32::from_rgb(69, 93, 84);
-const ACCENT: Color32 = Color32::from_rgb(17, 102, 80);
-const BORDER: Color32 = Color32::from_rgb(214, 224, 217);
-
-#[cfg(windows)]
-pub fn run() -> eframe::Result {
-    let icon = eframe::icon_data::from_png_bytes(include_bytes!("../assets/scale-icon.png")).ok();
-    let mut viewport = egui::ViewportBuilder::default()
-        .with_inner_size([780.0, 640.0])
-        .with_min_inner_size([540.0, 520.0]);
-    if let Some(icon) = &icon {
-        viewport = viewport.with_icon(icon.clone());
-    }
-    let options = eframe::NativeOptions {
-        viewport,
-        ..Default::default()
-    };
-    eframe::run_native(
-        "Xiaomi Smart Scale S200",
-        options,
-        Box::new(move |creation| {
-            #[cfg(feature = "slint-benchmark")]
-            if std::env::args_os().any(|argument| argument == "--benchmark-dashboard") {
-                return Ok(Box::new(BenchmarkScaleApp {
-                    app: ScaleApp::benchmark(&creation.egui_ctx),
-                    first_frame: Arc::default(),
-                }));
-            }
-            Ok(Box::new(ScaleApp::new(creation, icon.as_ref())))
-        }),
-    )
-}
-
-enum MonitorStatus {
+pub(super) enum MonitorStatus {
     Listening,
     Connecting,
     Connected,
@@ -86,73 +46,60 @@ enum MonitorEvent {
     Setup(SetupUpdate),
 }
 
-struct ScaleRow {
-    scale: Scale,
+pub(super) struct ScaleRow {
+    pub(super) scale: Scale,
     live: Option<Weight>,
     settled: Option<Weight>,
 }
 
-struct ScaleApp {
-    scales: BTreeMap<BluetoothAddress, ScaleRow>,
-    events: Option<Receiver<MonitorEvent>>,
-    setup_requests: Sender<SetupRequest>,
-    setup_dialog: Option<SetupDialog>,
-    listening: Arc<AtomicBool>,
-    status: MonitorStatus,
-    weight_hints: Vec<String>,
-    history: Vec<WeightEntry>,
-    history_error: Option<String>,
-    group_by: weight_plot::GroupBy,
-    #[cfg(windows)]
-    _tray: Option<tray::Tray>,
-    tray_error: Option<String>,
-}
+impl ScaleRow {
+    pub(super) fn weight_label(&self) -> Option<String> {
+        self.live
+            .map(|weight| format!("Live weight  {weight}"))
+            .or_else(|| {
+                self.settled
+                    .map(|weight| format!("Last settled weight  {weight}"))
+            })
+    }
 
-#[cfg(all(windows, feature = "slint-benchmark"))]
-struct BenchmarkScaleApp {
-    app: ScaleApp,
-    first_frame: Arc<crate::dashboard_fixture::FirstFrame>,
-}
-
-#[cfg(all(windows, feature = "slint-benchmark"))]
-impl eframe::App for BenchmarkScaleApp {
-    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
-        self.app.render(ui);
-        if !self.first_frame.submitted() {
-            let first_frame = Arc::clone(&self.first_frame);
-            let layer = egui::LayerId::new(egui::Order::Debug, egui::Id::unique("benchmark-frame"));
-            ui.ctx().layer_painter(layer).add(egui::PaintCallback {
-                rect: ui.max_rect(),
-                callback: Arc::new(eframe::egui_glow::CallbackFn::new(move |_, _| {
-                    first_frame.report();
-                })),
-            });
+    pub(super) fn connection_label(&self) -> &'static str {
+        if self.scale.is_connectable() {
+            "Connectable"
+        } else {
+            "Broadcasting"
         }
     }
 }
 
+pub(super) struct ScaleApp {
+    scales: BTreeMap<BluetoothAddress, ScaleRow>,
+    events: Option<Receiver<MonitorEvent>>,
+    setup_requests: Sender<SetupRequest>,
+    pub(super) setup_dialog: Option<SetupDialog>,
+    listening: Arc<AtomicBool>,
+    status: MonitorStatus,
+    pub(super) weight_hints: Vec<String>,
+    pub(super) history: Vec<WeightEntry>,
+    pub(super) history_error: Option<String>,
+}
+
+pub(super) trait MonitorWake {
+    fn wake(&self);
+}
+
 impl ScaleApp {
     #[cfg(windows)]
-    fn new(creation: &eframe::CreationContext<'_>, icon: Option<&egui::IconData>) -> Self {
-        let context = &creation.egui_ctx;
-        let mut visuals = egui::Visuals::light();
-        visuals.override_text_color = Some(INK);
-        context.set_visuals(visuals);
-        let (tray, tray_error) = match icon.map(|icon| tray::create(creation, icon)) {
-            Some(Ok(tray)) => (Some(tray), None),
-            Some(Err(error)) => (None, Some(error.to_string())),
-            None => (None, Some("The scale icon could not be loaded.".into())),
-        };
-
+    pub(super) fn start(wake: impl MonitorWake + Send + 'static) -> Self {
         let (sender, receiver) = mpsc::channel();
         let (setup_requests, setup_commands) = mpsc::channel();
         let listening = Arc::new(AtomicBool::new(true));
         let worker_listening = Arc::clone(&listening);
-        let context = context.clone();
         let worker = thread::Builder::new()
             .name("s200-monitor".into())
             .spawn(move || {
-                monitor_scales(setup_commands, &worker_listening, &sender, &context);
+                monitor_scales(setup_commands, &worker_listening, &sender, &wake);
+                drop(sender);
+                wake.wake();
             });
         let (events, status) = match worker {
             Ok(_) => (Some(receiver), MonitorStatus::Listening),
@@ -168,38 +115,20 @@ impl ScaleApp {
             weight_hints: Vec::new(),
             history: Vec::new(),
             history_error: None,
-            group_by: weight_plot::GroupBy::Day,
-            _tray: tray,
-            tray_error,
         }
     }
 
-    #[cfg(all(windows, feature = "slint-benchmark"))]
-    fn benchmark(context: &egui::Context) -> Self {
-        let mut visuals = egui::Visuals::light();
-        visuals.override_text_color = Some(INK);
-        context.set_visuals(visuals);
-        let (setup_requests, _) = mpsc::channel();
-        Self {
-            scales: BTreeMap::new(),
-            events: None,
-            setup_requests,
-            setup_dialog: None,
-            listening: Arc::new(AtomicBool::new(false)),
-            status: MonitorStatus::Listening,
-            weight_hints: Vec::new(),
-            history: crate::dashboard_fixture::history(),
-            history_error: None,
-            group_by: weight_plot::GroupBy::Day,
-            _tray: None,
-            tray_error: None,
+    pub(super) fn start_setup(&mut self) {
+        if self.setup_dialog.is_none() {
+            self.setup_dialog = Some(SetupDialog::start(&self.setup_requests));
         }
     }
 
-    fn receive_events(&mut self) {
+    pub(super) fn receive_events(&mut self) -> bool {
         let Some(receiver) = &self.events else {
-            return;
+            return false;
         };
+        let mut history_changed = false;
         loop {
             match receiver.try_recv() {
                 Ok(MonitorEvent::Scale(scale)) => {
@@ -244,6 +173,7 @@ impl ScaleApp {
                 }
                 Ok(MonitorEvent::HistoryLoaded(entries)) => {
                     self.history = entries;
+                    history_changed = true;
                     self.history_error = None;
                 }
                 Ok(MonitorEvent::HistoryError(error)) => self.history_error = error,
@@ -267,32 +197,25 @@ impl ScaleApp {
                 }
             }
         }
+        history_changed
     }
 
-    fn status_line(&self, ui: &mut egui::Ui) {
-        match &self.status {
-            MonitorStatus::Listening => {
-                ui.label("Listening for the scale. Step on to weigh.");
-            }
-            MonitorStatus::Connecting => {
-                ui.horizontal(|ui| {
-                    ui.spinner();
-                    ui.label("Connecting to the scale…");
-                });
-            }
-            MonitorStatus::Connected => {
-                ui.label("Connected. Step on and hold still for a reading.");
-            }
-            MonitorStatus::SettingUp => {
-                ui.label("Setting up an S200. Weight monitoring is paused.");
-            }
+    pub(super) fn scales(&self) -> impl Iterator<Item = &ScaleRow> {
+        self.scales.values()
+    }
+
+    pub(super) fn status(&self) -> (String, bool) {
+        let text = match &self.status {
+            MonitorStatus::Listening => "Listening for the scale. Step on to weigh.",
+            MonitorStatus::Connecting => "Connecting to the scale…",
+            MonitorStatus::Connected => "Connected. Step on and hold still for a reading.",
+            MonitorStatus::SettingUp => "Setting up an S200. Weight monitoring is paused.",
             MonitorStatus::Retrying(message) => {
-                ui.label(RichText::new(format!("Bluetooth retrying. {message}")).color(MUTED));
+                return (format!("Bluetooth retrying. {message}"), false);
             }
-            MonitorStatus::Stopped(message) => {
-                ui.label(RichText::new(format!("Bluetooth: {message}")).color(Color32::DARK_RED));
-            }
-        }
+            MonitorStatus::Stopped(message) => return (format!("Bluetooth: {message}"), true),
+        };
+        (text.into(), false)
     }
 }
 
@@ -307,13 +230,13 @@ fn monitor_scales(
     setup_commands: Receiver<SetupRequest>,
     listening: &AtomicBool,
     sender: &Sender<MonitorEvent>,
-    context: &egui::Context,
+    wake: &dyn MonitorWake,
 ) {
     let _ = ScaleMonitor {
         setup_commands,
         listening,
         sender,
-        context,
+        wake,
         backend: &WindowsScaleBackend,
         history: HistoryMonitor::default(),
         next_history_refresh: Instant::now(),
@@ -389,7 +312,7 @@ struct ScaleMonitor<'a> {
     setup_commands: Receiver<SetupRequest>,
     listening: &'a AtomicBool,
     sender: &'a Sender<MonitorEvent>,
-    context: &'a egui::Context,
+    wake: &'a dyn MonitorWake,
     backend: &'a dyn ScaleBackend,
     history: HistoryMonitor,
     next_history_refresh: Instant,
@@ -524,7 +447,7 @@ impl ScaleMonitor<'_> {
         if self.sender.send(event).is_err() {
             return ControlFlow::Break(());
         }
-        self.context.request_repaint();
+        self.wake.wake();
         ControlFlow::Continue(())
     }
 
@@ -688,122 +611,6 @@ impl RegistrationObserver for DesktopRegistration<'_, '_> {
     }
 }
 
-#[cfg(windows)]
-impl eframe::App for ScaleApp {
-    fn logic(&mut self, _context: &egui::Context, _frame: &mut eframe::Frame) {
-        self.receive_events();
-    }
-
-    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
-        self.render(ui);
-    }
-}
-
-impl ScaleApp {
-    fn render(&mut self, ui: &mut egui::Ui) {
-        egui::CentralPanel::default()
-            .frame(egui::Frame::new().fill(BACKGROUND).inner_margin(24))
-            .show(ui, |ui| {
-                ui.horizontal(|ui| {
-                    ui.heading(RichText::new("Weight monitor").size(28.0));
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        let button = egui::Button::new("Set up scale");
-                        if ui
-                            .add_enabled(self.setup_dialog.is_none(), button)
-                            .clicked()
-                        {
-                            self.setup_dialog = Some(SetupDialog::start(&self.setup_requests));
-                        }
-                    });
-                });
-                ui.label(RichText::new(MODEL_NAME.to_string()).color(MUTED));
-                ui.add_space(15.0);
-                self.status_line(ui);
-                for hint in &self.weight_hints {
-                    ui.label(RichText::new(hint).color(MUTED));
-                }
-                if let Some(error) = &self.tray_error {
-                    ui.label(
-                        RichText::new(format!("System tray unavailable. {error}")).color(MUTED),
-                    );
-                }
-                ui.add_space(12.0);
-                egui::ScrollArea::vertical()
-                    .max_height(142.0)
-                    .show(ui, |ui| {
-                        for row in self.scales.values() {
-                            scale_row(ui, row);
-                            ui.add_space(6.0);
-                        }
-                    });
-                ui.add_space(12.0);
-                egui::Frame::new()
-                    .fill(Color32::WHITE)
-                    .stroke(egui::Stroke::new(1.0_f32, BORDER))
-                    .corner_radius(10)
-                    .inner_margin(14)
-                    .show(ui, |ui| {
-                        if let Some(error) = &self.history_error {
-                            ui.label(
-                                RichText::new(format!("Weight history: {error}"))
-                                    .color(Color32::DARK_RED),
-                            );
-                        }
-                        weight_plot::show(ui, &self.history, &mut self.group_by);
-                    });
-            });
-        if let Some(dialog) = &mut self.setup_dialog
-            && dialog.show(ui.ctx())
-        {
-            self.setup_dialog = None;
-        }
-    }
-}
-
-fn scale_row(ui: &mut egui::Ui, row: &ScaleRow) {
-    let scale = &row.scale;
-    egui::Frame::new()
-        .fill(Color32::WHITE)
-        .stroke(egui::Stroke::new(1.0_f32, BORDER))
-        .corner_radius(10)
-        .inner_margin(12)
-        .show(ui, |ui| {
-            ui.horizontal(|ui| {
-                ui.vertical(|ui| {
-                    ui.label(RichText::new(scale.name().to_string()).strong());
-                    ui.label(
-                        RichText::new(scale.address().to_string())
-                            .monospace()
-                            .color(MUTED),
-                    );
-                    let reading = row
-                        .live
-                        .map(|weight| ("Live weight", weight))
-                        .or_else(|| row.settled.map(|weight| ("Last settled weight", weight)));
-                    if let Some((label, weight)) = reading {
-                        ui.label(
-                            RichText::new(format!("{label}  {weight}"))
-                                .strong()
-                                .size(19.0)
-                                .color(ACCENT),
-                        );
-                    }
-                });
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    ui.vertical(|ui| {
-                        ui.label(RichText::new(scale.signal_strength().to_string()).strong());
-                        let state = if scale.is_connectable() {
-                            "Connectable"
-                        } else {
-                            "Broadcasting"
-                        };
-                        ui.label(RichText::new(state).color(MUTED));
-                    });
-                });
-            });
-        });
-}
-
 #[cfg(test)]
 mod tests {
     use std::cell::Cell;
@@ -829,36 +636,26 @@ mod tests {
                 weight_hints: Vec::new(),
                 history: Vec::new(),
                 history_error: None,
-                group_by: weight_plot::GroupBy::Day,
-                #[cfg(windows)]
-                _tray: None,
-                tray_error: Some("icon unavailable".into()),
             },
             sender,
         )
     }
 
-    fn painted_labels(app: &mut ScaleApp) -> Vec<String> {
-        let context = egui::Context::default();
-        let mut output = context.run_ui(
-            egui::RawInput {
-                screen_rect: Some(egui::Rect::from_min_size(
-                    egui::Pos2::ZERO,
-                    egui::vec2(780.0, 640.0),
-                )),
-                ..Default::default()
-            },
-            |ui| app.render(ui),
-        );
-        output.textures_delta.clear();
-        output
-            .shapes
-            .iter()
-            .filter_map(|shape| match &shape.shape {
-                egui::Shape::Text(text) => Some(text.galley.text().to_owned()),
-                _ => None,
-            })
-            .collect()
+    fn presented_labels(app: &ScaleApp) -> Vec<String> {
+        let mut labels = vec![app.status().0];
+        for row in app.scales() {
+            labels.push(row.connection_label().into());
+            labels.extend(row.weight_label());
+        }
+        labels.extend(app.history_error.clone());
+        labels.extend(app.weight_hints.clone());
+        labels
+    }
+
+    struct NoWake;
+
+    impl MonitorWake for NoWake {
+        fn wake(&self) {}
     }
 
     #[test]
@@ -884,7 +681,7 @@ mod tests {
             .send(MonitorEvent::HistoryError(Some("database busy".into())))
             .unwrap();
         app.receive_events();
-        let labels = painted_labels(&mut app);
+        let labels = presented_labels(&app);
         assert!(
             labels
                 .iter()
@@ -892,11 +689,6 @@ mod tests {
         );
         assert!(labels.iter().any(|label| label.contains("database busy")));
         assert!(labels.iter().any(|label| label.contains("fixture hint")));
-        assert!(
-            labels
-                .iter()
-                .any(|label| label.contains("System tray unavailable"))
-        );
 
         let updated = Weight::from_hundredths_of_kg(7575);
         sender
@@ -922,7 +714,7 @@ mod tests {
         assert!(app.scales[&address].live.is_none());
         assert_eq!(app.history.len(), 1);
         assert!(app.history_error.is_none());
-        let labels = painted_labels(&mut app);
+        let labels = presented_labels(&app);
         assert!(
             labels
                 .iter()
@@ -935,7 +727,8 @@ mod tests {
     fn worker_disconnect_finishes_the_pending_dialog_and_app_drop_stops_listening() {
         let (mut app, sender) = headless_app(MonitorStatus::SettingUp);
         let (requests, receiver) = mpsc::channel();
-        app.setup_dialog = Some(SetupDialog::start(&requests));
+        app.setup_requests = requests;
+        app.start_setup();
         assert!(!receiver.try_recv().unwrap().is_cancelled());
         sender
             .send(MonitorEvent::Setup(SetupUpdate::Step(
@@ -943,7 +736,7 @@ mod tests {
             )))
             .unwrap();
         app.receive_events();
-        let labels = painted_labels(&mut app);
+        let labels = presented_labels(&app);
         assert!(
             labels
                 .iter()
@@ -1044,7 +837,7 @@ mod tests {
         let (setup, commands) = mpsc::channel();
         let (sender, events) = mpsc::channel();
         let listening = AtomicBool::new(true);
-        let context = egui::Context::default();
+        let wake = NoWake;
         let backend = FixtureBackend {
             listening: &listening,
             scale: scale(9, true, true),
@@ -1055,7 +848,7 @@ mod tests {
             setup_commands: commands,
             listening: &listening,
             sender: &sender,
-            context: &context,
+            wake: &wake,
             backend: &backend,
             history: HistoryMonitor::in_memory().unwrap(),
             next_history_refresh: Instant::now(),
@@ -1093,7 +886,7 @@ mod tests {
         let (setup, commands) = mpsc::channel();
         let (sender, events) = mpsc::channel();
         let listening = AtomicBool::new(true);
-        let context = egui::Context::default();
+        let wake = NoWake;
         let backend = FixtureBackend {
             listening: &listening,
             scale: scale(2, true, true),
@@ -1104,7 +897,7 @@ mod tests {
             setup_commands: commands,
             listening: &listening,
             sender: &sender,
-            context: &context,
+            wake: &wake,
             backend: &backend,
             history: HistoryMonitor::in_memory().unwrap(),
             next_history_refresh: Instant::now() + HISTORY_REFRESH_INTERVAL,
@@ -1170,7 +963,7 @@ mod tests {
             .send(MonitorEvent::Scale(scale(2, false, true)))
             .unwrap();
         app.receive_events();
-        let labels = painted_labels(&mut app);
+        let labels = presented_labels(&app);
         assert!(labels.iter().any(|label| label == "Broadcasting"));
         assert!(
             labels
@@ -1181,7 +974,7 @@ mod tests {
             .send(MonitorEvent::Status(MonitorStatus::Connecting))
             .unwrap();
         app.receive_events();
-        let labels = painted_labels(&mut app);
+        let labels = presented_labels(&app);
         assert!(
             labels
                 .iter()
@@ -1189,7 +982,7 @@ mod tests {
         );
         drop(sender);
         app.receive_events();
-        let labels = painted_labels(&mut app);
+        let labels = presented_labels(&app);
         assert!(
             labels
                 .iter()

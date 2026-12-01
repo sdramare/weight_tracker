@@ -1,6 +1,6 @@
 # Slint and egui on Windows
 
-Slint with CPU Skia had a 69% shorter median warm startup and a 63% smaller working set than egui on this PC.
+The comparison at commit `a504bed` informed the switch to Slint with CPU Skia. In those dashboard-only runs, Slint had a 69% shorter median warm startup and a 63% smaller working set than egui on this PC.
 
 | Metric | egui 0.37 / Glow | Slint 1.19.1 / CPU Skia |
 |---|---:|---:|
@@ -22,7 +22,7 @@ The harness ran 12 warm launches per configuration and alternated which configur
 
 ## Reproduce the comparison
 
-Run these commands from the `codex/slint-benchmark` branch on Windows with a current x64 MSVC toolset. The prebuilt Skia library linked with MSVC 14.44 on this PC. MSVC 14.36 failed with unresolved C++ standard library symbols. [Rust Skia Windows build requirements](https://github.com/rust-skia/rust-skia/blob/0.157.0/README.md#on-windows)
+Run these commands from a checkout of commit `a504bed` on Windows with a current x64 MSVC toolset. The prebuilt Skia library linked with MSVC 14.44 on this PC. MSVC 14.36 failed with unresolved C++ standard library symbols. [Rust Skia Windows build requirements](https://github.com/rust-skia/rust-skia/blob/0.157.0/README.md#on-windows)
 
 ```powershell
 cargo +stable build --locked --release -p blt_unlock_gui --features slint-benchmark --bins

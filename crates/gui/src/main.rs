@@ -2,14 +2,14 @@
 
 #[cfg(any(windows, test))]
 mod chart_grid;
-#[cfg(all(windows, feature = "slint-benchmark"))]
-mod dashboard_fixture;
 #[cfg(any(windows, test))]
 mod desktop;
 #[cfg(any(windows, test))]
 mod history;
 #[cfg(any(windows, test))]
 mod scale_setup;
+#[cfg(windows)]
+mod slint_dashboard;
 #[cfg(windows)]
 mod tray;
 #[cfg(any(windows, test))]
@@ -18,8 +18,8 @@ mod weight_plot;
 mod weight_series;
 
 #[cfg(windows)]
-fn main() -> eframe::Result {
-    desktop::run()
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    slint_dashboard::run()
 }
 
 #[cfg(not(windows))]

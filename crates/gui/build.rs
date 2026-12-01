@@ -5,8 +5,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             .set_icon("assets/scale-icon.ico")
             .set("ProductName", "Xiaomi S200 Weight Monitor")
             .compile()?;
-        #[cfg(feature = "slint-benchmark")]
-        println!("cargo:rustc-env=SLINT_STYLE=fluent");
     }
     Ok(())
 }
