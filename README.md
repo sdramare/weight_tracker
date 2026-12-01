@@ -155,6 +155,6 @@ Building the desktop app requires an x64 MSVC 14.44 or later toolset and the Win
 
 The Windows desktop app uses Slint under the version 2.0 royalty-free desktop license. Slint, Skia, the embedded Ubuntu Light font, and other dependencies carry their own terms. [Slint license](https://github.com/slint-ui/slint/blob/v1.19.1/LICENSES/LicenseRef-Slint-Royalty-free-2.0.md) · [Skia license](https://skia.googlesource.com/skia/+/refs/heads/main/LICENSE) · [Ubuntu Font Licence](https://ubuntu.com/legal/font-licence)
 
-When publishing a Windows build, include the applicable dependency license notices and keep the Slint badge visible on the download page.
+When publishing a Windows build, include the applicable dependency license notices.
 
 <a href="https://slint.dev/"><img alt="Made with Slint" src="https://raw.githubusercontent.com/slint-ui/slint/v1.19.1/logo/MadeWithSlint-logo-light.svg" height="56"></a>

@@ -62,8 +62,6 @@ jobs:
                   $subject = [Net.WebUtility]::HtmlEncode($subject) -replace '([\\`*_\[\]~])', '\$1'
                   "- [$($sha.Substring(0, 7))]($repoUrl/commit/$sha) $subject"
               }
-              ''
-              '<a href="https://slint.dev/"><img alt="Made with Slint" src="https://raw.githubusercontent.com/slint-ui/slint/v1.19.1/logo/MadeWithSlint-logo-whitebg.png" height="56"></a>'
           )
           New-Item -ItemType Directory -Force target | Out-Null
           $notes | Set-Content -LiteralPath target/release-notes.md -Encoding utf8
