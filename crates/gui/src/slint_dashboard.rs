@@ -8,8 +8,10 @@ mod weight_series;
 #[cfg(windows)]
 mod dashboard {
     use std::rc::Rc;
+    use std::sync::Arc;
 
-    use slint::{ComponentHandle, ModelRc, RenderingState, VecModel};
+    use slint::winit_030::{EventResult, WinitWindowAccessor, winit::event::WindowEvent};
+    use slint::{ComponentHandle, ModelRc, VecModel};
 
     use crate::dashboard_fixture::{self, FirstFrame};
     use crate::weight_series::{GroupBy, WeightEntry, date_label, grouped_points, projected_line};
@@ -21,6 +23,9 @@ mod dashboard {
     }
 
     pub fn run() -> Result<(), Box<dyn std::error::Error>> {
+        slint::BackendSelector::new()
+            .backend_name(std::env::var("SLINT_BACKEND").unwrap_or_else(|_| "winit-femtovg".into()))
+            .select()?;
         let dashboard = Dashboard::new()?;
         let entries = dashboard_fixture::history();
         render_chart(&dashboard, &entries, GroupBy::Day);
@@ -36,12 +41,16 @@ mod dashboard {
                 render_chart(&dashboard, &entries, grouping);
             }
         });
-        let first_frame = FirstFrame::default();
-        dashboard.window().set_rendering_notifier(move |state, _| {
-            if matches!(state, RenderingState::AfterRendering) && !first_frame.submitted() {
-                first_frame.report();
+        let first_frame = Arc::<FirstFrame>::default();
+        dashboard.window().on_winit_window_event(move |_, event| {
+            if matches!(event, WindowEvent::RedrawRequested) && !first_frame.submitted() {
+                let first_frame = Arc::clone(&first_frame);
+                // CPU Skia exposes no graphics API to the rendering notifier.
+                // The event loop handles this callback after the redraw returns.
+                let _ = slint::invoke_from_event_loop(move || first_frame.report());
             }
-        })?;
+            EventResult::Propagate
+        });
         dashboard.run()?;
         Ok(())
     }

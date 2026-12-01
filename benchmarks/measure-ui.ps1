@@ -3,6 +3,8 @@ param(
     [ValidateRange(1, 100)]
     [int] $WarmPairs = 12,
 
+    [switch] $IncludeSkia,
+
     [ValidateRange(0, 10000)]
     [int] $SettleMs = 1500,
 
@@ -14,8 +16,11 @@ param(
 $ErrorActionPreference = 'Stop'
 $frontends = @(
     @{ Name = 'egui'; File = 'blt_unlock_gui.exe'; Arguments = '--benchmark-dashboard' }
-    @{ Name = 'Slint'; File = 'blt_unlock_slint.exe'; Arguments = '' }
+    @{ Name = 'Slint FemtoVG'; File = 'blt_unlock_slint.exe'; Arguments = ''; Backend = 'winit-femtovg' }
 )
+if ($IncludeSkia) {
+    $frontends += @{ Name = 'Slint Skia CPU'; File = 'blt_unlock_slint.exe'; Arguments = ''; Backend = 'winit-skia-software' }
+}
 foreach ($frontend in $frontends) {
     $frontend.Path = (Resolve-Path -LiteralPath (Join-Path $ReleaseDirectory $frontend.File)).Path
 }
@@ -27,7 +32,9 @@ function Measure-Dashboard($Frontend, [int] $Pair) {
     $launch.CreateNoWindow = $true
     $launch.RedirectStandardOutput = $true
     $launch.RedirectStandardError = $true
-    $launch.EnvironmentVariables['SLINT_BACKEND'] = 'winit-femtovg'
+    if ($Frontend.Backend) {
+        $launch.EnvironmentVariables['SLINT_BACKEND'] = $Frontend.Backend
+    }
 
     $timer = [Diagnostics.Stopwatch]::StartNew()
     $process = [Diagnostics.Process]::Start($launch)
@@ -69,12 +76,9 @@ function Measure-Dashboard($Frontend, [int] $Pair) {
 
 $samplesPath = Join-Path $OutputDirectory 'samples.csv'
 for ($pair = 0; $pair -le $WarmPairs; $pair++) {
-    # Alternate which framework launches first in each pair.
-    $order = @(0, 1)
-    if ($pair % 2 -eq 1) {
-        $order = @(1, 0)
-    }
-    foreach ($index in $order) {
+    # Rotate launch order so every renderer opens first equally often over a full cycle.
+    for ($offset = 0; $offset -lt $frontends.Count; $offset++) {
+        $index = ($pair + $offset) % $frontends.Count
         $sample = Measure-Dashboard $frontends[$index] $pair
         $sample | Export-Csv -LiteralPath $samplesPath -NoTypeInformation -Append:($pair -ne 0 -or $index -ne 0)
         $sample

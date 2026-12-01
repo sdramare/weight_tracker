@@ -6,6 +6,7 @@ default-run = "blt_unlock_gui"
 
 [features]
 slint-benchmark = ["dep:slint"]
+slint-skia-benchmark = ["slint-benchmark", "slint/renderer-skia-software"]
 
 [[bin]]
 name = "blt_unlock_slint"
@@ -22,7 +23,7 @@ xiaomi-s200 = { path = "../scale" }
 [target.'cfg(windows)'.dependencies]
 eframe = { version = "0.37.0", default-features = false, features = ["glow"] }
 raw-window-handle = "0.6.2"
-slint = { version = "=1.19.1", optional = true, default-features = false, features = ["backend-winit", "compat-1-18", "image-default-formats", "renderer-femtovg"] }
+slint = { version = "=1.19.1", optional = true, default-features = false, features = ["backend-winit", "compat-1-18", "image-default-formats", "renderer-femtovg", "unstable-winit-030"] }
 tray-icon = { version = "0.27.0", default-features = false }
 windows = { version = "0.62.2", features = ["Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
 
