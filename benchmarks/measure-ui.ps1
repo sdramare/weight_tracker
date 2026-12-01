@@ -3,8 +3,6 @@ param(
     [ValidateRange(1, 100)]
     [int] $WarmPairs = 12,
 
-    [switch] $IncludeSkia,
-
     [ValidateRange(0, 10000)]
     [int] $SettleMs = 1500,
 
@@ -16,11 +14,8 @@ param(
 $ErrorActionPreference = 'Stop'
 $frontends = @(
     @{ Name = 'egui'; File = 'blt_unlock_gui.exe'; Arguments = '--benchmark-dashboard' }
-    @{ Name = 'Slint FemtoVG'; File = 'blt_unlock_slint.exe'; Arguments = ''; Backend = 'winit-femtovg' }
+    @{ Name = 'Slint Skia CPU'; File = 'blt_unlock_slint.exe'; Arguments = '' }
 )
-if ($IncludeSkia) {
-    $frontends += @{ Name = 'Slint Skia CPU'; File = 'blt_unlock_slint.exe'; Arguments = ''; Backend = 'winit-skia-software' }
-}
 foreach ($frontend in $frontends) {
     $frontend.Path = (Resolve-Path -LiteralPath (Join-Path $ReleaseDirectory $frontend.File)).Path
 }
@@ -32,10 +27,6 @@ function Measure-Dashboard($Frontend, [int] $Pair) {
     $launch.CreateNoWindow = $true
     $launch.RedirectStandardOutput = $true
     $launch.RedirectStandardError = $true
-    if ($Frontend.Backend) {
-        $launch.EnvironmentVariables['SLINT_BACKEND'] = $Frontend.Backend
-    }
-
     $timer = [Diagnostics.Stopwatch]::StartNew()
     $process = [Diagnostics.Process]::Start($launch)
     try {

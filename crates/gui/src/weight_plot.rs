@@ -1,9 +1,7 @@
-use chrono::{Datelike, NaiveDate};
 use egui::Color32;
-use egui_plot::{
-    GridInput, GridMark, HoverPosition, Legend, Line, LineStyle, Plot, PlotPoints, Points,
-};
+use egui_plot::{HoverPosition, Legend, Line, LineStyle, Plot, PlotPoints, Points};
 
+use crate::chart_grid::{calendar_grid, date_axis_label};
 pub(super) use crate::weight_series::GroupBy;
 use crate::weight_series::{WeightEntry, date_label, grouped_points, projected_line};
 
@@ -40,14 +38,7 @@ pub(super) fn show(ui: &mut egui::Ui, entries: &[WeightEntry], grouping: &mut Gr
         .legend(Legend::default())
         .y_axis_label("kg")
         .x_grid_spacer(calendar_grid)
-        .x_axis_formatter(|tick, visible_days| {
-            let format = if visible_days.end() - visible_days.start() >= 365.0 {
-                "%d %b %Y"
-            } else {
-                "%d %b"
-            };
-            date_label(tick.value, format)
-        })
+        .x_axis_formatter(|tick, days| date_axis_label(tick.value, days.end() - days.start()))
         .label_formatter(|hover| Some(weight_hover_label(hover)))
         .show(ui, |plot| {
             let name = grouping.series_name();
@@ -91,25 +82,6 @@ fn weight_hover_label(hover: &HoverPosition<'_>) -> String {
         date_label(point.x, "%d %b %Y"),
         point.y
     )
-}
-
-fn calendar_grid(input: GridInput) -> Vec<GridMark> {
-    // Reserve about 96 screen points per date label using egui_plot's default 8-point grid unit.
-    let step_days = (input.base_step_size * 12.0).ceil().max(1.0);
-    if !step_days.is_finite() {
-        return Vec::new();
-    }
-    let (min, max) = input.bounds;
-    let min = min.max(f64::from(NaiveDate::MIN.num_days_from_ce()));
-    let max = max.min(f64::from(NaiveDate::MAX.num_days_from_ce()));
-    let first = (min / step_days).ceil() as i64;
-    let last = (max / step_days).floor() as i64;
-    (first..=last)
-        .map(|index| GridMark {
-            value: index as f64 * step_days,
-            step_size: step_days,
-        })
-        .collect()
 }
 
 #[cfg(test)]

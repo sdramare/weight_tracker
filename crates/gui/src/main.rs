@@ -1,5 +1,7 @@
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
+#[cfg(any(windows, test))]
+mod chart_grid;
 #[cfg(all(windows, feature = "slint-benchmark"))]
 mod dashboard_fixture;
 #[cfg(any(windows, test))]

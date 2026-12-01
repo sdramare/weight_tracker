@@ -390,7 +390,7 @@
         <code>slope = Σ((t − mean(t)) × (w − mean(w))) / Σ((t − mean(t))²)</code>
         <code>forecast kg = latest plotted kg + 30 × slope</code>
       </div>
-      <p>The <code>codex/slint-benchmark</code> branch compares the egui dashboard with Slint using either OpenGL FemtoVG or CPU Skia. The dashboards load the same 12 sample weights and use the shared grouping and forecast code. See the <a href="slint-benchmark.md">benchmark results and commands</a>.</p>
+      <p>The <code>codex/slint-benchmark</code> branch compares egui with Slint’s CPU Skia dashboard. Both use the same sample weights, grouping, forecast, and calendar grid rules. Select a period to regroup the chart, click a legend entry to hide or show its series, and scroll to zoom. See the <a href="slint-benchmark.md">benchmark results and commands</a>.</p>
       <p class="source"><a href="../crates/gui/src/desktop.rs">Desktop worker</a> · <a href="../crates/gui/src/tray.rs">Tray lifecycle</a> · <a href="../crates/gui/src/history.rs">SQLite history code</a> · <a href="../crates/gui/src/weight_plot.rs">egui chart</a> · <a href="../crates/gui/src/weight_series.rs">Grouping and forecast</a> · <a href="https://sqlite.org/pragma.html#pragma_data_version">SQLite change detection</a> · <a href="https://learn.microsoft.com/en-us/windows/win32/winmsg/wm-size">Windows minimize message</a></p>
     </section>
 
