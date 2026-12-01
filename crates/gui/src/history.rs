@@ -8,11 +8,7 @@ use xiaomi_s200::Weight;
 
 const MIN_INTERVAL_MS: i64 = 24 * 60 * 60 * 1_000;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) struct WeightEntry {
-    pub(super) measured_at_ms: i64,
-    pub(super) weight: Weight,
-}
+pub(super) use crate::weight_series::WeightEntry;
 
 struct History(Connection);
 

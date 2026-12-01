@@ -1,5 +1,7 @@
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
+#[cfg(all(windows, feature = "slint-benchmark"))]
+mod dashboard_fixture;
 #[cfg(any(windows, test))]
 mod desktop;
 #[cfg(any(windows, test))]
@@ -10,6 +12,8 @@ mod scale_setup;
 mod tray;
 #[cfg(any(windows, test))]
 mod weight_plot;
+#[cfg(any(windows, test))]
+mod weight_series;
 
 #[cfg(windows)]
 fn main() -> eframe::Result {

@@ -54,7 +54,16 @@ pub fn run() -> eframe::Result {
     eframe::run_native(
         "Xiaomi Smart Scale S200",
         options,
-        Box::new(move |creation| Ok(Box::new(ScaleApp::new(creation, icon.as_ref())))),
+        Box::new(move |creation| {
+            #[cfg(feature = "slint-benchmark")]
+            if std::env::args_os().any(|argument| argument == "--benchmark-dashboard") {
+                return Ok(Box::new(BenchmarkScaleApp {
+                    app: ScaleApp::benchmark(&creation.egui_ctx),
+                    first_frame: Arc::default(),
+                }));
+            }
+            Ok(Box::new(ScaleApp::new(creation, icon.as_ref())))
+        }),
     )
 }
 
@@ -99,6 +108,29 @@ struct ScaleApp {
     tray_error: Option<String>,
 }
 
+#[cfg(all(windows, feature = "slint-benchmark"))]
+struct BenchmarkScaleApp {
+    app: ScaleApp,
+    first_frame: Arc<crate::dashboard_fixture::FirstFrame>,
+}
+
+#[cfg(all(windows, feature = "slint-benchmark"))]
+impl eframe::App for BenchmarkScaleApp {
+    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        self.app.render(ui);
+        if !self.first_frame.submitted() {
+            let first_frame = Arc::clone(&self.first_frame);
+            let layer = egui::LayerId::new(egui::Order::Debug, egui::Id::unique("benchmark-frame"));
+            ui.ctx().layer_painter(layer).add(egui::PaintCallback {
+                rect: ui.max_rect(),
+                callback: Arc::new(eframe::egui_glow::CallbackFn::new(move |_, _| {
+                    first_frame.report();
+                })),
+            });
+        }
+    }
+}
+
 impl ScaleApp {
     #[cfg(windows)]
     fn new(creation: &eframe::CreationContext<'_>, icon: Option<&egui::IconData>) -> Self {
@@ -139,6 +171,28 @@ impl ScaleApp {
             group_by: weight_plot::GroupBy::Day,
             _tray: tray,
             tray_error,
+        }
+    }
+
+    #[cfg(all(windows, feature = "slint-benchmark"))]
+    fn benchmark(context: &egui::Context) -> Self {
+        let mut visuals = egui::Visuals::light();
+        visuals.override_text_color = Some(INK);
+        context.set_visuals(visuals);
+        let (setup_requests, _) = mpsc::channel();
+        Self {
+            scales: BTreeMap::new(),
+            events: None,
+            setup_requests,
+            setup_dialog: None,
+            listening: Arc::new(AtomicBool::new(false)),
+            status: MonitorStatus::Listening,
+            weight_hints: Vec::new(),
+            history: crate::dashboard_fixture::history(),
+            history_error: None,
+            group_by: weight_plot::GroupBy::Day,
+            _tray: None,
+            tray_error: None,
         }
     }
 
